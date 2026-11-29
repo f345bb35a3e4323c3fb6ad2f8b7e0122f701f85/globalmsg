@@ -8,8 +8,17 @@ local TweenService = cloneref(game:GetService('TweenService'));
 local RenderStepped = RunService.RenderStepped;
 local LocalPlayer = Players.LocalPlayer;
 
+-------------------------------------------------------------------------------------------
 
-local IsMobile = InputService.TouchEnabled and not InputService.KeyboardEnabled;
+local Functions = {}
+
+Functions.IsMobile = function()
+    return InputService.TouchEnabled and not InputService.KeyboardEnabled
+end
+
+local IsMobile = Functions.IsMobile()
+
+--------------------------------------------------------------------------------------------
 
 local RealMouse = cloneref(LocalPlayer:GetMouse());
 local Pointer = { X = 0, Y = 0, Down = false, UseTouch = false };
