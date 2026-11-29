@@ -7,7 +7,24 @@ local RunService = cloneref(game:GetService('RunService'))
 local TweenService = cloneref(game:GetService('TweenService'));
 local RenderStepped = RunService.RenderStepped;
 local LocalPlayer = Players.LocalPlayer;
-local Mouse = cloneref(LocalPlayer:GetMouse());
+
+
+local IsMobile = InputService.TouchEnabled and not InputService.KeyboardEnabled;
+
+local RealMouse = cloneref(LocalPlayer:GetMouse());
+local Pointer = { X = 0, Y = 0, Down = false, UseTouch = false };
+
+
+local Mouse = setmetatable({}, {
+    __index = function(_, k)
+        if k == 'X' then
+            return Pointer.UseTouch and Pointer.X or RealMouse.X;
+        elseif k == 'Y' then
+            return Pointer.UseTouch and Pointer.Y or RealMouse.Y;
+        end;
+        return RealMouse[k];
+    end;
+});
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
 
@@ -39,7 +56,6 @@ local Library = {
     Black = Color3.new(0, 0, 0);
     Font = Enum.Font.Code,
 
-    -- Glow effect settings
     GlowEnabled = true;
     GlowColor = Color3.fromRGB(0, 85, 255);
     GlowTransparency = 0.5;
@@ -52,7 +68,62 @@ local Library = {
     Signals = {};
     ScreenGui = ScreenGui;
     GlowInstances = {};
+
+    IsMobile = IsMobile;
 };
+
+-- Pointer tracking (mouse + touch) --------------------------------------
+local function UpdatePointer(Input)
+    Pointer.X, Pointer.Y = Input.Position.X, Input.Position.Y;
+end;
+
+table.insert(Library.Signals, InputService.InputChanged:Connect(function(Input)
+    local T = Input.UserInputType;
+    if T == Enum.UserInputType.Touch then
+        Pointer.UseTouch = true;
+        UpdatePointer(Input);
+    elseif T == Enum.UserInputType.MouseMovement then
+        Pointer.UseTouch = false;
+    end;
+end));
+
+table.insert(Library.Signals, InputService.InputBegan:Connect(function(Input)
+    local T = Input.UserInputType;
+    if T == Enum.UserInputType.Touch then
+        Pointer.UseTouch = true;
+        UpdatePointer(Input);
+        Pointer.Down = true;
+    elseif T == Enum.UserInputType.MouseButton1 then
+        Pointer.UseTouch = false;
+        Pointer.Down = true;
+    end;
+end));
+
+table.insert(Library.Signals, InputService.InputEnded:Connect(function(Input)
+    local T = Input.UserInputType;
+    if T == Enum.UserInputType.Touch or T == Enum.UserInputType.MouseButton1 then
+        Pointer.Down = false;
+    end;
+end));
+
+-- Use in place of `Input.UserInputType == MouseButton1`
+function Library:IsPress(Input)
+    local T = Input.UserInputType;
+    if T == Enum.UserInputType.Touch then
+        -- make sure position is fresh before handlers read Mouse.X / Mouse.Y
+        Pointer.UseTouch = true;
+        UpdatePointer(Input);
+        Pointer.Down = true;
+        return true;
+    end;
+    return T == Enum.UserInputType.MouseButton1;
+end;
+
+-- Use in place of `InputService:IsMouseButtonPressed(MouseButton1)`
+function Library:IsPointerDown()
+    return Pointer.Down or (not Pointer.UseTouch and InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1));
+end;
+-- -----------------------------------------------------------------------
 
 local RainbowStep = 0
 local Hue = 0
@@ -94,7 +165,7 @@ local function GetTeamsString()
     end;
 
     table.sort(TeamList, function(str1, str2) return str1 < str2 end);
-    
+
     return TeamList;
 end;
 
@@ -173,7 +244,7 @@ end;
 function Library:MakeDraggable(Instance, Cutoff)
     Instance.Active = true;
 
-local DragPreview = Library:Create('Frame', {
+    local DragPreview = Library:Create('Frame', {
         BackgroundColor3 = Library.AccentColor;
         BackgroundTransparency = 0.75;
         BorderColor3 = Library.AccentColor;
@@ -192,7 +263,7 @@ local DragPreview = Library:Create('Frame', {
     });
 
     Instance.InputBegan:Connect(function(Input)
-        if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+        if Library:IsPress(Input) then
             local ObjPos = Vector2.new(
                 Mouse.X - Instance.AbsolutePosition.X,
                 Mouse.Y - Instance.AbsolutePosition.Y
@@ -202,12 +273,12 @@ local DragPreview = Library:Create('Frame', {
                 return;
             end;
 
-DragPreview.Size = Instance.Size;
+            DragPreview.Size = Instance.Size;
             DragPreview.Position = Instance.Position;
             DragPreview.AnchorPoint = Instance.AnchorPoint;
             DragPreview.Visible = true;
 
-            while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+            while Library:IsPointerDown() do
                 DragPreview.Position = UDim2.new(
                     0,
                     Mouse.X - ObjPos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
@@ -218,13 +289,18 @@ DragPreview.Size = Instance.Size;
                 RenderStepped:Wait();
             end;
 
-Instance.Position = DragPreview.Position;
+            Instance.Position = DragPreview.Position;
             DragPreview.Visible = false;
         end;
     end)
 end;
 
 function Library:AddToolTip(InfoStr, HoverInstance)
+    -- Hover events get stuck on touch, so tooltips are skipped on mobile
+    if IsMobile then
+        return;
+    end;
+
     local X, Y = Library:GetTextBounds(InfoStr, Library.Font, 14);
     local Tooltip = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor,
@@ -288,7 +364,7 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
 
         for Property, ColorIdx in next, Properties do
             local TargetValue = Library[ColorIdx] or ColorIdx;
-            
+
             TweenService:Create(Instance, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 [Property] = TargetValue
             }):Play();
@@ -304,7 +380,7 @@ function Library:OnHighlight(HighlightInstance, Instance, Properties, Properties
 
         for Property, ColorIdx in next, PropertiesDefault do
             local TargetValue = Library[ColorIdx] or ColorIdx;
-            
+
             TweenService:Create(Instance, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                 [Property] = TargetValue
             }):Play();
@@ -417,7 +493,7 @@ function Library:UpdateColorsUsingRegistry()
     end;
 
     Library:UpdateGlow();
-    
+
     -- Update watermark colors
     if Library.WatermarkRawText then
         Library:SetWatermark(Library.WatermarkRawText);
@@ -741,7 +817,7 @@ end
 function Library:SetKeybindFilter(Filter)
     assert(Filter == 'Always' or Filter == 'On' or Filter == 'Off', 'Invalid keybind filter. Use "Always", "On", or "Off"');
     Library.KeybindFilter = Filter;
-    
+
     -- Update all keybinds
     for _, Option in next, Options do
         if Option.Type == 'KeyPicker' then
@@ -809,15 +885,15 @@ do
 
         ColorPicker:SetHSVFromRGB(ColorPicker.Value);
 
-local DisplayFrame = Library:Create('Frame', {
-    BackgroundColor3 = Color3.new(0, 0, 0);
-    BorderColor3 = Library.OutlineColor;
-    Size = UDim2.new(0, 28, 0, 14);
-    ZIndex = 6;
-    Parent = ToggleLabel;
-});
+        local DisplayFrame = Library:Create('Frame', {
+            BackgroundColor3 = Color3.new(0, 0, 0);
+            BorderColor3 = Library.OutlineColor;
+            Size = UDim2.new(0, 28, 0, 14);
+            ZIndex = 6;
+            Parent = ToggleLabel;
+        });
 
-Library:AddToRegistry(DisplayFrame, {
+        Library:AddToRegistry(DisplayFrame, {
             BorderColor3 = 'OutlineColor';
         });
 
@@ -826,24 +902,24 @@ Library:AddToRegistry(DisplayFrame, {
             { BorderColor3 = 'OutlineColor' }
         );
 
-Library:Create('UICorner', {
-    CornerRadius = UDim.new(0, 3);
-    Parent = DisplayFrame;
-});
+        Library:Create('UICorner', {
+            CornerRadius = UDim.new(0, 3);
+            Parent = DisplayFrame;
+        });
 
-local DisplayInner = Library:Create('Frame', {
-    BackgroundColor3 = ColorPicker.Value;
-    BorderSizePixel = 0;
-    Position = UDim2.fromOffset(1, 1);
-    Size = UDim2.new(1, -2, 1, -2);
-    ZIndex = 7;
-    Parent = DisplayFrame;
-});
+        local DisplayInner = Library:Create('Frame', {
+            BackgroundColor3 = ColorPicker.Value;
+            BorderSizePixel = 0;
+            Position = UDim2.fromOffset(1, 1);
+            Size = UDim2.new(1, -2, 1, -2);
+            ZIndex = 7;
+            Parent = DisplayFrame;
+        });
 
-Library:Create('UICorner', {
-    CornerRadius = UDim.new(0, 2);
-    Parent = DisplayInner;
-});
+        Library:Create('UICorner', {
+            CornerRadius = UDim.new(0, 2);
+            Parent = DisplayInner;
+        });
 
         -- Transparency image taken from https://github.com/matas3535/SplixPrivateDrawingLibrary/blob/main/Library.lua cus i'm lazy
         local CheckerFrame = Library:Create('ImageLabel', {
@@ -952,7 +1028,7 @@ Library:Create('UICorner', {
             Parent = HueSelectorOuter;
         });
 
-        local HueCursor = Library:Create('Frame', { 
+        local HueCursor = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(1, 1, 1);
             AnchorPoint = Vector2.new(0, 0.5);
             BorderColor3 = Color3.new(0, 0, 0);
@@ -1018,106 +1094,106 @@ Library:Create('UICorner', {
         });
 
         -- RGB Sliders
-local SliderContainer = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.fromOffset(4, Info.Transparency and 228 or 210);
-    Size = UDim2.new(1, -8, 0, 60);
-    ZIndex = 18;
-    Visible = false; -- Toggle this for advanced mode
-    Parent = PickerFrameInner;
-});
+        local SliderContainer = Library:Create('Frame', {
+            BackgroundTransparency = 1;
+            Position = UDim2.fromOffset(4, Info.Transparency and 228 or 210);
+            Size = UDim2.new(1, -8, 0, 60);
+            ZIndex = 18;
+            Visible = false; -- Toggle this for advanced mode
+            Parent = PickerFrameInner;
+        });
 
-local function CreateRGBSlider(Name, YPos, ColorChannel)
-    local SliderLabel = Library:CreateLabel({
-        Position = UDim2.fromOffset(0, YPos);
-        Size = UDim2.new(0, 15, 0, 15);
-        Text = Name;
-        TextSize = 12;
-        ZIndex = 19;
-        Parent = SliderContainer;
-    });
+        local function CreateRGBSlider(Name, YPos, ColorChannel)
+            local SliderLabel = Library:CreateLabel({
+                Position = UDim2.fromOffset(0, YPos);
+                Size = UDim2.new(0, 15, 0, 15);
+                Text = Name;
+                TextSize = 12;
+                ZIndex = 19;
+                Parent = SliderContainer;
+            });
 
-    local SliderOuter = Library:Create('Frame', {
-        BackgroundColor3 = Color3.new(0, 0, 0);
-        BorderColor3 = Color3.new(0, 0, 0);
-        Position = UDim2.fromOffset(20, YPos);
-        Size = UDim2.new(1, -50, 0, 15);
-        ZIndex = 19;
-        Parent = SliderContainer;
-    });
+            local SliderOuter = Library:Create('Frame', {
+                BackgroundColor3 = Color3.new(0, 0, 0);
+                BorderColor3 = Color3.new(0, 0, 0);
+                Position = UDim2.fromOffset(20, YPos);
+                Size = UDim2.new(1, -50, 0, 15);
+                ZIndex = 19;
+                Parent = SliderContainer;
+            });
 
-    local SliderInner = Library:Create('Frame', {
-        BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.OutlineColor;
-        BorderMode = Enum.BorderMode.Inset;
-        Size = UDim2.new(1, 0, 1, 0);
-        ZIndex = 20;
-        Parent = SliderOuter;
-    });
+            local SliderInner = Library:Create('Frame', {
+                BackgroundColor3 = Library.MainColor;
+                BorderColor3 = Library.OutlineColor;
+                BorderMode = Enum.BorderMode.Inset;
+                Size = UDim2.new(1, 0, 1, 0);
+                ZIndex = 20;
+                Parent = SliderOuter;
+            });
 
-    Library:AddToRegistry(SliderInner, {
-        BackgroundColor3 = 'MainColor';
-        BorderColor3 = 'OutlineColor';
-    });
+            Library:AddToRegistry(SliderInner, {
+                BackgroundColor3 = 'MainColor';
+                BorderColor3 = 'OutlineColor';
+            });
 
-    local SliderFill = Library:Create('Frame', {
-        BackgroundColor3 = Library.AccentColor;
-        BorderSizePixel = 0;
-        Size = UDim2.new(1, 0, 1, 0);
-        ZIndex = 21;
-        Parent = SliderInner;
-    });
+            local SliderFill = Library:Create('Frame', {
+                BackgroundColor3 = Library.AccentColor;
+                BorderSizePixel = 0;
+                Size = UDim2.new(1, 0, 1, 0);
+                ZIndex = 21;
+                Parent = SliderInner;
+            });
 
-    Library:AddToRegistry(SliderFill, {
-        BackgroundColor3 = 'AccentColor';
-    });
+            Library:AddToRegistry(SliderFill, {
+                BackgroundColor3 = 'AccentColor';
+            });
 
-    local ValueLabel = Library:CreateLabel({
-        Position = UDim2.new(1, 5, 0, 0);
-        Size = UDim2.new(0, 25, 0, 15);
-        Text = '255';
-        TextSize = 12;
-        ZIndex = 19;
-        Parent = SliderContainer;
-    });
+            local ValueLabel = Library:CreateLabel({
+                Position = UDim2.new(1, 5, 0, 0);
+                Size = UDim2.new(0, 25, 0, 15);
+                Text = '255';
+                TextSize = 12;
+                ZIndex = 19;
+                Parent = SliderContainer;
+            });
 
-    SliderInner.InputBegan:Connect(function(Input)
-        if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-            while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-                local MinX = SliderInner.AbsolutePosition.X;
-                local MaxX = MinX + SliderInner.AbsoluteSize.X;
-                local MouseX = math.clamp(Mouse.X, MinX, MaxX);
-                local Value = math.floor(((MouseX - MinX) / (MaxX - MinX)) * 255);
-                
-                local R, G, B = math.floor(ColorPicker.Value.R * 255), 
-                                math.floor(ColorPicker.Value.G * 255), 
-                                math.floor(ColorPicker.Value.B * 255);
-                
-                if ColorChannel == 'R' then R = Value
-                elseif ColorChannel == 'G' then G = Value
-                else B = Value end
-                
-                ColorPicker:SetHSVFromRGB(Color3.fromRGB(R, G, B));
-                ColorPicker:Display();
-                
-                SliderFill.Size = UDim2.new(Value / 255, 0, 1, 0);
-                ValueLabel.Text = tostring(Value);
-                
-                RenderStepped:Wait();
-            end;
-        end;
-    end);
+            SliderInner.InputBegan:Connect(function(Input)
+                if Library:IsPress(Input) then
+                    while Library:IsPointerDown() do
+                        local MinX = SliderInner.AbsolutePosition.X;
+                        local MaxX = MinX + SliderInner.AbsoluteSize.X;
+                        local MouseX = math.clamp(Mouse.X, MinX, MaxX);
+                        local Value = math.floor(((MouseX - MinX) / (MaxX - MinX)) * 255);
 
-    return SliderOuter, ValueLabel;
-end
+                        local R, G, B = math.floor(ColorPicker.Value.R * 255),
+                                        math.floor(ColorPicker.Value.G * 255),
+                                        math.floor(ColorPicker.Value.B * 255);
 
-CreateRGBSlider('R', 0, 'R');
-CreateRGBSlider('G', 20, 'G');
-CreateRGBSlider('B', 40, 'B');
+                        if ColorChannel == 'R' then R = Value
+                        elseif ColorChannel == 'G' then G = Value
+                        else B = Value end
+
+                        ColorPicker:SetHSVFromRGB(Color3.fromRGB(R, G, B));
+                        ColorPicker:Display();
+
+                        SliderFill.Size = UDim2.new(Value / 255, 0, 1, 0);
+                        ValueLabel.Text = tostring(Value);
+
+                        RenderStepped:Wait();
+                    end;
+                end;
+            end);
+
+            return SliderOuter, ValueLabel;
+        end
+
+        CreateRGBSlider('R', 0, 'R');
+        CreateRGBSlider('G', 20, 'G');
+        CreateRGBSlider('B', 40, 'B');
 
         local TransparencyBoxOuter, TransparencyBoxInner, TransparencyCursor;
-        
-        if Info.Transparency then 
+
+        if Info.Transparency then
             TransparencyBoxOuter = Library:Create('Frame', {
                 BorderColor3 = Color3.new(0, 0, 0);
                 Position = UDim2.fromOffset(4, 251);
@@ -1145,7 +1221,7 @@ CreateRGBSlider('B', 40, 'B');
                 Parent = TransparencyBoxInner;
             });
 
-            TransparencyCursor = Library:Create('Frame', { 
+            TransparencyCursor = Library:Create('Frame', {
                 BackgroundColor3 = Color3.new(1, 1, 1);
                 AnchorPoint = Vector2.new(0.5, 0);
                 BorderColor3 = Color3.new(0, 0, 0);
@@ -1165,90 +1241,6 @@ CreateRGBSlider('B', 40, 'B');
             ZIndex = 16;
             Parent = PickerFrameInner;
         });
-
-        
-
-        -- Minus button
-local MinusButton = Library:Create('TextLabel', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -30, 0, 0);
-    Size = UDim2.new(0, 15, 1, 0);
-    Font = Library.Font;
-    Text = '-';
-    TextColor3 = Library.FontColor;
-    TextSize = 16;
-    TextStrokeTransparency = 0;
-    ZIndex = 10;
-    Parent = SliderInner;
-});
-
-Library:ApplyTextStroke(MinusButton);
-Library:AddToRegistry(MinusButton, {
-    TextColor3 = 'FontColor';
-});
-
--- Plus button  
-local PlusButton = Library:Create('TextLabel', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -15, 0, 0);
-    Size = UDim2.new(0, 15, 1, 0);
-    Font = Library.Font;
-    Text = '+';
-    TextColor3 = Library.FontColor;
-    TextSize = 16;
-    TextStrokeTransparency = 0;
-    ZIndex = 10;
-    Parent = SliderInner;
-});
-
-Library:ApplyTextStroke(PlusButton);
-Library:AddToRegistry(PlusButton, {
-    TextColor3 = 'FontColor';
-});
-
--- Make buttons clickable
-local MinusClickFrame = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -30, 0, 0);
-    Size = UDim2.new(0, 15, 1, 0);
-    ZIndex = 11;
-    Parent = SliderInner;
-});
-
-local PlusClickFrame = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -15, 0, 0);
-    Size = UDim2.new(0, 15, 1, 0);
-    ZIndex = 11;
-    Parent = SliderInner;
-});
-
-MinusClickFrame.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local NewValue = math.max(Slider.Min, Slider.Value - 1);
-        Slider:SetValue(NewValue);
-        Library:AttemptSave();
-    end;
-end);
-
-PlusClickFrame.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local NewValue = math.min(Slider.Max, Slider.Value + 1);
-        Slider:SetValue(NewValue);
-        Library:AttemptSave();
-    end;
-end);
-
-Library:OnHighlight(MinusClickFrame, MinusButton,
-    { TextColor3 = 'AccentColor' },
-    { TextColor3 = 'FontColor' }
-);
-
-Library:OnHighlight(PlusClickFrame, PlusButton,
-    { TextColor3 = 'AccentColor' },
-    { TextColor3 = 'FontColor' }
-);
-
 
         local ContextMenu = {}
         do
@@ -1330,7 +1322,7 @@ Library:OnHighlight(PlusClickFrame, PlusButton,
 
                 local Button = Library:CreateLabel({
                     Active = false;
-                    Size = UDim2.new(1, 0, 0, 15);
+                    Size = UDim2.new(1, 0, 0, IsMobile and 22 or 15);
                     TextSize = 13;
                     Text = Str;
                     ZIndex = 16;
@@ -1338,13 +1330,13 @@ Library:OnHighlight(PlusClickFrame, PlusButton,
                     TextXAlignment = Enum.TextXAlignment.Left,
                 });
 
-                Library:OnHighlight(Button, Button, 
+                Library:OnHighlight(Button, Button,
                     { TextColor3 = 'AccentColor' },
                     { TextColor3 = 'FontColor' }
                 );
 
                 Button.InputBegan:Connect(function(Input)
-                    if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+                    if not Library:IsPress(Input) then
                         return
                     end
 
@@ -1424,10 +1416,10 @@ Library:OnHighlight(PlusClickFrame, PlusButton,
             ColorPicker.Value = Color3.fromHSV(ColorPicker.Hue, ColorPicker.Sat, ColorPicker.Vib);
             SatVibMap.BackgroundColor3 = Color3.fromHSV(ColorPicker.Hue, 1, 1);
 
-Library:Create(DisplayInner, {
-    BackgroundColor3 = ColorPicker.Value;
-    BackgroundTransparency = ColorPicker.Transparency;
-});
+            Library:Create(DisplayInner, {
+                BackgroundColor3 = ColorPicker.Value;
+                BackgroundTransparency = ColorPicker.Transparency;
+            });
 
             if TransparencyBoxInner then
                 TransparencyBoxInner.BackgroundColor3 = ColorPicker.Value;
@@ -1481,8 +1473,8 @@ Library:Create(DisplayInner, {
         end;
 
         SatVibMap.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+            if Library:IsPress(Input) then
+                while Library:IsPointerDown() do
                     local MinX = SatVibMap.AbsolutePosition.X;
                     local MaxX = MinX + SatVibMap.AbsoluteSize.X;
                     local MouseX = math.clamp(Mouse.X, MinX, MaxX);
@@ -1503,8 +1495,8 @@ Library:Create(DisplayInner, {
         end);
 
         HueSelectorInner.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+            if Library:IsPress(Input) then
+                while Library:IsPointerDown() do
                     local MinY = HueSelectorInner.AbsolutePosition.Y;
                     local MaxY = MinY + HueSelectorInner.AbsoluteSize.Y;
                     local MouseY = math.clamp(Mouse.Y, MinY, MaxY);
@@ -1520,12 +1512,22 @@ Library:Create(DisplayInner, {
         end);
 
         DisplayFrame.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 if PickerFrameOuter.Visible then
                     ColorPicker:Hide()
                 else
                     ContextMenu:Hide()
                     ColorPicker:Show()
+                end;
+
+                -- Touch: long-press acts as right click (context menu)
+                if Input.UserInputType == Enum.UserInputType.Touch then
+                    task.delay(0.5, function()
+                        if Library:IsPointerDown() and Library:IsMouseOverFrame(DisplayFrame) then
+                            ContextMenu:Show()
+                            ColorPicker:Hide()
+                        end;
+                    end);
                 end;
             elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame() then
                 ContextMenu:Show()
@@ -1535,8 +1537,8 @@ Library:Create(DisplayInner, {
 
         if TransparencyBoxInner then
             TransparencyBoxInner.InputBegan:Connect(function(Input)
-                if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                    while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+                if Library:IsPress(Input) then
+                    while Library:IsPointerDown() do
                         local MinX = TransparencyBoxInner.AbsolutePosition.X;
                         local MaxX = MinX + TransparencyBoxInner.AbsoluteSize.X;
                         local MouseX = math.clamp(Mouse.X, MinX, MaxX);
@@ -1554,7 +1556,7 @@ Library:Create(DisplayInner, {
         end;
 
         Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if Library:IsPress(Input) then
                 local AbsPos, AbsSize = PickerFrameOuter.AbsolutePosition, PickerFrameOuter.AbsoluteSize;
 
                 if Mouse.X < AbsPos.X or Mouse.X > AbsPos.X + AbsSize.X
@@ -1720,7 +1722,7 @@ Library:Create(DisplayInner, {
             end;
 
             Label.InputBegan:Connect(function(Input)
-                if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                if Library:IsPress(Input) then
                     ModeButton:Select();
                     Library:AttemptSave();
                 end;
@@ -1733,23 +1735,23 @@ Library:Create(DisplayInner, {
             ModeButtons[Mode] = ModeButton;
         end;
 
-function KeyPicker:Update()
-    if Info.NoUI then
-        return;
-    end;
+        function KeyPicker:Update()
+            if Info.NoUI then
+                return;
+            end;
 
-    local State = KeyPicker:GetState();
+            local State = KeyPicker:GetState();
 
-    ContainerLabel.Text = string.format('[%s] %s (%s)', KeyPicker.Value, Info.Text, KeyPicker.Mode);
+            ContainerLabel.Text = string.format('[%s] %s (%s)', KeyPicker.Value, Info.Text, KeyPicker.Mode);
 
-    local ShouldShow = true;
-    if Library.KeybindFilter == 'On' then
-        ShouldShow = State;
-    elseif Library.KeybindFilter == 'Off' then
-        ShouldShow = not State;
-    end;
+            local ShouldShow = true;
+            if Library.KeybindFilter == 'On' then
+                ShouldShow = State;
+            elseif Library.KeybindFilter == 'Off' then
+                ShouldShow = not State;
+            end;
 
-    ContainerLabel.Visible = ShouldShow;
+            ContainerLabel.Visible = ShouldShow;
             ContainerLabel.TextColor3 = State and Library.AccentColor or Library.FontColor;
 
             Library.RegistryMap[ContainerLabel].Properties.TextColor3 = State and 'AccentColor' or 'FontColor';
@@ -1823,7 +1825,7 @@ function KeyPicker:Update()
         local Picking = false;
 
         PickOuter.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 Picking = true;
 
                 DisplayLabel.Text = '';
@@ -1856,6 +1858,13 @@ function KeyPicker:Update()
                         Key = 'MB1';
                     elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
                         Key = 'MB2';
+                    elseif Input.UserInputType == Enum.UserInputType.Touch then
+                        -- Touch can't be bound; cancel and keep the old key
+                        Key = KeyPicker.Value;
+                    end;
+
+                    if not Key then
+                        return;
                     end;
 
                     Break = true;
@@ -1875,6 +1884,19 @@ function KeyPicker:Update()
                 ModeSelectOuter.Visible = true;
             end;
         end);
+
+        -- Touch: long-press on the key box opens the mode menu
+        if IsMobile then
+            PickOuter.InputBegan:Connect(function(Input)
+                if Input.UserInputType == Enum.UserInputType.Touch then
+                    task.delay(0.5, function()
+                        if Library:IsPointerDown() and Library:IsMouseOverFrame(PickOuter) then
+                            ModeSelectOuter.Visible = true;
+                        end;
+                    end);
+                end;
+            end);
+        end;
 
         Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
             if (not Picking) then
@@ -1898,7 +1920,7 @@ function KeyPicker:Update()
                 KeyPicker:Update();
             end;
 
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if Library:IsPress(Input) then
                 local AbsPos, AbsSize = ModeSelectOuter.AbsolutePosition, ModeSelectOuter.AbsoluteSize;
 
                 if Mouse.X < AbsPos.X or Mouse.X > AbsPos.X + AbsSize.X
@@ -2095,7 +2117,7 @@ do
                     return false
                 end
 
-                if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+                if not Library:IsPress(Input) then
                     return false
                 end
 
@@ -2114,7 +2136,8 @@ do
                     Button.Label.Text = 'Are you sure?'
                     Button.Locked = true
 
-                    local clicked = WaitForEvent(Button.Outer.InputBegan, 0.5, ValidateClick)
+                    -- slightly longer window on touch, since a second tap is slower
+                    local clicked = WaitForEvent(Button.Outer.InputBegan, IsMobile and 1 or 0.5, ValidateClick)
 
                     Library:RemoveFromRegistry(Button.Label)
                     Library:AddToRegistry(Button.Label, { TextColor3 = 'FontColor' })
@@ -2146,23 +2169,23 @@ do
             return self
         end
 
-function Button:AddButton(...)
-    local SubButton = {}
+        function Button:AddButton(...)
+            local SubButton = {}
 
-    ProcessButtonParams('SubButton', SubButton, ...)
+            ProcessButtonParams('SubButton', SubButton, ...)
 
-    self.Outer.Size = UDim2.new(0.5, -2, 0, 20)
+            self.Outer.Size = UDim2.new(0.5, -2, 0, 20)
 
-    SubButton.Outer, SubButton.Inner, SubButton.Label = CreateBaseButton(SubButton)
+            SubButton.Outer, SubButton.Inner, SubButton.Label = CreateBaseButton(SubButton)
 
-    SubButton.Outer.Position = UDim2.new(1, 3, 0, 0)
-    SubButton.Outer.Size = UDim2.new(1, -1, 1, 0)
-    SubButton.Outer.Parent = self.Outer
-    
-    -- Update sub button size when main button resizes
-    self.Outer:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
-        SubButton.Outer.Size = UDim2.new(1, -1, 1, 0)
-    end)
+            SubButton.Outer.Position = UDim2.new(1, 3, 0, 0)
+            SubButton.Outer.Size = UDim2.new(1, -1, 1, 0)
+            SubButton.Outer.Parent = self.Outer
+
+            -- Update sub button size when main button resizes
+            self.Outer:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+                SubButton.Outer.Size = UDim2.new(1, -1, 1, 0)
+            end)
 
             function SubButton:AddTooltip(tooltip)
                 if type(tooltip) == 'string' then
@@ -2495,18 +2518,18 @@ function Button:AddButton(...)
             Library:AddToolTip(Info.Tooltip, ToggleRegion)
         end
 
-function Toggle:Display()
-    local targetColor = Toggle.Value and Library.AccentColor or Library.MainColor;
-    local targetBorder = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
+        function Toggle:Display()
+            local targetColor = Toggle.Value and Library.AccentColor or Library.MainColor;
+            local targetBorder = Toggle.Value and Library.AccentColorDark or Library.OutlineColor;
 
-    TweenService:Create(ToggleInner, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        BackgroundColor3 = targetColor,
-        BorderColor3 = targetBorder
-    }):Play();
+            TweenService:Create(ToggleInner, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                BackgroundColor3 = targetColor,
+                BorderColor3 = targetBorder
+            }):Play();
 
-    Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'MainColor';
-    Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'OutlineColor';
-end;
+            Library.RegistryMap[ToggleInner].Properties.BackgroundColor3 = Toggle.Value and 'AccentColor' or 'MainColor';
+            Library.RegistryMap[ToggleInner].Properties.BorderColor3 = Toggle.Value and 'AccentColorDark' or 'OutlineColor';
+        end;
 
         function Toggle:OnChanged(Func)
             Toggle.Changed = Func;
@@ -2535,8 +2558,8 @@ end;
             if Toggle.Disabled then
                 return
             end
-        
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 Toggle:SetValue(not Toggle.Value)
                 Library:AttemptSave()
             end
@@ -2587,7 +2610,7 @@ end;
         assert(Info.Max, 'AddSlider: Missing maximum value.');
         assert(Info.Rounding, 'AddSlider: Missing rounding value.');
 
-local Slider = {
+        local Slider = {
             Value = Info.Default;
             Min = Info.Min;
             Max = Info.Max;
@@ -2595,9 +2618,6 @@ local Slider = {
             MaxSize = 232;
             Type = 'Slider';
             Callback = Info.Callback or function(Value) end;
-            UpdateMaxSize = function(self)
-                self.MaxSize = SliderInner.AbsoluteSize.X;
-            end;
         };
 
         local Groupbox = self;
@@ -2661,7 +2681,7 @@ local Slider = {
             BorderColor3 = 'AccentColorDark';
         });
 
-local FillGradient = Library:Create('UIGradient', {
+        local FillGradient = Library:Create('UIGradient', {
             Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(
                     math.min(255, Library.AccentColor.R * 255 + 20),
@@ -2773,48 +2793,48 @@ local FillGradient = Library:Create('UIGradient', {
             Library:SafeCallback(Slider.Changed, Slider.Value);
         end;
 
-SliderInner.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
-        local mPos = Mouse.X;
-        local gPos = Fill.Size.X.Offset;
-        local Diff = mPos - (Fill.AbsolutePosition.X + gPos);
+        SliderInner.InputBegan:Connect(function(Input)
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
+                local mPos = Mouse.X;
+                local gPos = Fill.Size.X.Offset;
+                local Diff = mPos - (Fill.AbsolutePosition.X + gPos);
 
-        while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-            local nMPos = Mouse.X;
-            local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, Slider.MaxSize);
+                while Library:IsPointerDown() do
+                    local nMPos = Mouse.X;
+                    local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, Slider.MaxSize);
 
-            local nValue = Slider:GetValueFromXOffset(nX);
-            local OldValue = Slider.Value;
-            Slider.Value = nValue;
+                    local nValue = Slider:GetValueFromXOffset(nX);
+                    local OldValue = Slider.Value;
+                    Slider.Value = nValue;
 
-            -- Smooth slider animation
-            TweenService:Create(Fill, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                Size = UDim2.new(0, nX, 1, 0)
-            }):Play();
+                    -- Smooth slider animation
+                    TweenService:Create(Fill, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                        Size = UDim2.new(0, nX, 1, 0)
+                    }):Play();
 
-            -- Update text immediately
-            local Suffix = Info.Suffix or '';
-            if Info.Compact then
-                DisplayLabel.Text = Info.Text .. ': ' .. Slider.Value .. Suffix
-            elseif Info.HideMax then
-                DisplayLabel.Text = string.format('%s', Slider.Value .. Suffix)
-            else
-                DisplayLabel.Text = string.format('%s/%s', Slider.Value .. Suffix, Slider.Max .. Suffix);
-            end
+                    -- Update text immediately
+                    local Suffix = Info.Suffix or '';
+                    if Info.Compact then
+                        DisplayLabel.Text = Info.Text .. ': ' .. Slider.Value .. Suffix
+                    elseif Info.HideMax then
+                        DisplayLabel.Text = string.format('%s', Slider.Value .. Suffix)
+                    else
+                        DisplayLabel.Text = string.format('%s/%s', Slider.Value .. Suffix, Slider.Max .. Suffix);
+                    end
 
-            HideBorderRight.Visible = not (nX == Slider.MaxSize or nX == 0);
+                    HideBorderRight.Visible = not (nX == Slider.MaxSize or nX == 0);
 
-            if nValue ~= OldValue then
-                Library:SafeCallback(Slider.Callback, Slider.Value);
-                Library:SafeCallback(Slider.Changed, Slider.Value);
+                    if nValue ~= OldValue then
+                        Library:SafeCallback(Slider.Callback, Slider.Value);
+                        Library:SafeCallback(Slider.Changed, Slider.Value);
+                    end;
+
+                    RenderStepped:Wait();
+                end;
+
+                Library:AttemptSave();
             end;
-
-            RenderStepped:Wait();
-        end;
-
-        Library:AttemptSave();
-    end;
-end);
+        end);
 
         Slider:Display();
         Groupbox:AddBlank(Info.BlankSize or 6);
@@ -2825,14 +2845,14 @@ end);
         return Slider;
     end;
 
-function Funcs:AddMultiSlider(Idx, Info)
+    function Funcs:AddMultiSlider(Idx, Info)
         assert(Info.Default, 'AddMultiSlider: Missing default value (table with Min and Max).');
         assert(Info.Text, 'AddMultiSlider: Missing slider text.');
         assert(Info.Min, 'AddMultiSlider: Missing minimum value.');
         assert(Info.Max, 'AddMultiSlider: Missing maximum value.');
         assert(Info.Rounding, 'AddMultiSlider: Missing rounding value.');
 
-local MultiSlider = {
+        local MultiSlider = {
             MinValue = Info.Default.Min or Info.Min;
             MaxValue = Info.Default.Max or Info.Max;
             Min = Info.Min;
@@ -2892,7 +2912,7 @@ local MultiSlider = {
                 Parent = SliderOuter;
             });
 
-Library:AddToRegistry(SliderInner, {
+            Library:AddToRegistry(SliderInner, {
                 BackgroundColor3 = 'MainColor';
                 BorderColor3 = 'OutlineColor';
             });
@@ -2971,7 +2991,7 @@ Library:AddToRegistry(SliderInner, {
             };
         end
 
-local MinSlider = CreateSlider(true, UDim2.new(0, 0, 0, 0));
+        local MinSlider = CreateSlider(true, UDim2.new(0, 0, 0, 0));
         local MaxSlider = CreateSlider(false, UDim2.new(0.5, 2, 0, 0));
 
         -- Update MaxSize when sliders are resized
@@ -2987,13 +3007,13 @@ local MinSlider = CreateSlider(true, UDim2.new(0, 0, 0, 0));
 
         function MultiSlider:Display()
             local Suffix = Info.Suffix or '';
-            
+
             MinSlider.Label.Text = 'Min: ' .. MultiSlider.MinValue .. Suffix;
             MaxSlider.Label.Text = 'Max: ' .. MultiSlider.MaxValue .. Suffix;
 
             local MinX = math.ceil(Library:MapValue(MultiSlider.MinValue, MultiSlider.Min, MultiSlider.Max, 0, MultiSlider.MinMaxSize));
             local MaxX = math.ceil(Library:MapValue(MultiSlider.MaxValue, MultiSlider.Min, MultiSlider.Max, 0, MultiSlider.MaxMaxSize));
-            
+
             MinSlider.Fill.Size = UDim2.new(0, MinX, 1, 0);
             MaxSlider.Fill.Size = UDim2.new(0, MaxX, 1, 0);
 
@@ -3013,7 +3033,7 @@ local MinSlider = CreateSlider(true, UDim2.new(0, 0, 0, 0));
             return tonumber(string.format('%.' .. MultiSlider.Rounding .. 'f', Value))
         end;
 
-function MultiSlider:GetValueFromXOffset(X, IsMin)
+        function MultiSlider:GetValueFromXOffset(X, IsMin)
             local MaxSize = IsMin and MultiSlider.MinMaxSize or MultiSlider.MaxMaxSize;
             return Round(Library:MapValue(X, 0, MaxSize, MultiSlider.Min, MultiSlider.Max));
         end;
@@ -3021,7 +3041,7 @@ function MultiSlider:GetValueFromXOffset(X, IsMin)
         function MultiSlider:SetMin(Value)
             local Num = tonumber(Value);
             if (not Num) then return; end;
-            
+
             Num = math.clamp(Num, MultiSlider.Min, MultiSlider.MaxValue);
             MultiSlider.MinValue = Num;
             MultiSlider:Display();
@@ -3033,7 +3053,7 @@ function MultiSlider:GetValueFromXOffset(X, IsMin)
         function MultiSlider:SetMax(Value)
             local Num = tonumber(Value);
             if (not Num) then return; end;
-            
+
             Num = math.clamp(Num, MultiSlider.MinValue, MultiSlider.Max);
             MultiSlider.MaxValue = Num;
             MultiSlider:Display();
@@ -3042,18 +3062,18 @@ function MultiSlider:GetValueFromXOffset(X, IsMin)
             Library:SafeCallback(MultiSlider.Changed, { Min = MultiSlider.MinValue, Max = MultiSlider.MaxValue });
         end;
 
-MinSlider.Inner.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+        MinSlider.Inner.InputBegan:Connect(function(Input)
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 local mPos = Mouse.X;
                 local gPos = MinSlider.Fill.Size.X.Offset;
                 local Diff = mPos - (MinSlider.Fill.AbsolutePosition.X + gPos);
 
-                while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+                while Library:IsPointerDown() do
                     local nMPos = Mouse.X;
                     local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, MultiSlider.MinMaxSize);
 
                     local nValue = MultiSlider:GetValueFromXOffset(nX, true);
-                    
+
                     -- Don't allow min to go above max
                     if nValue <= MultiSlider.MaxValue then
                         MultiSlider.MinValue = nValue;
@@ -3063,7 +3083,7 @@ MinSlider.Inner.InputBegan:Connect(function(Input)
                         }):Play();
 
                         MinSlider.Label.Text = 'Min: ' .. MultiSlider.MinValue .. (Info.Suffix or '');
-                        MinSlider.HideBorder.Visible = not (nX == MultiSlider.MaxSize or nX == 0);
+                        MinSlider.HideBorder.Visible = not (nX == MultiSlider.MinMaxSize or nX == 0);
 
                         Library:SafeCallback(MultiSlider.Callback, { Min = MultiSlider.MinValue, Max = MultiSlider.MaxValue });
                         Library:SafeCallback(MultiSlider.Changed, { Min = MultiSlider.MinValue, Max = MultiSlider.MaxValue });
@@ -3076,18 +3096,18 @@ MinSlider.Inner.InputBegan:Connect(function(Input)
             end;
         end);
 
-MaxSlider.Inner.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+        MaxSlider.Inner.InputBegan:Connect(function(Input)
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 local mPos = Mouse.X;
                 local gPos = MaxSlider.Fill.Size.X.Offset;
                 local Diff = mPos - (MaxSlider.Fill.AbsolutePosition.X + gPos);
 
-                while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+                while Library:IsPointerDown() do
                     local nMPos = Mouse.X;
                     local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, MultiSlider.MaxMaxSize);
 
                     local nValue = MultiSlider:GetValueFromXOffset(nX, false);
-                    
+
                     -- Don't allow max to go below min
                     if nValue >= MultiSlider.MinValue then
                         MultiSlider.MaxValue = nValue;
@@ -3097,7 +3117,7 @@ MaxSlider.Inner.InputBegan:Connect(function(Input)
                         }):Play();
 
                         MaxSlider.Label.Text = 'Max: ' .. MultiSlider.MaxValue .. (Info.Suffix or '');
-                        MaxSlider.HideBorder.Visible = not (nX == MultiSlider.MaxSize or nX == 0);
+                        MaxSlider.HideBorder.Visible = not (nX == MultiSlider.MaxMaxSize or nX == 0);
 
                         Library:SafeCallback(MultiSlider.Callback, { Min = MultiSlider.MinValue, Max = MultiSlider.MaxValue });
                         Library:SafeCallback(MultiSlider.Changed, { Min = MultiSlider.MinValue, Max = MultiSlider.MaxValue });
@@ -3290,12 +3310,12 @@ MaxSlider.Inner.InputBegan:Connect(function(Input)
             end;
 
             SliderInner.InputBegan:Connect(function(Input)
-                if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+                if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                     local mPos = Mouse.X;
                     local gPos = Fill.Size.X.Offset;
                     local Diff = mPos - (Fill.AbsolutePosition.X + gPos);
 
-                    while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+                    while Library:IsPointerDown() do
                         local nMPos = Mouse.X;
                         local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, Slider.MaxSize);
 
@@ -3467,8 +3487,9 @@ MaxSlider.Inner.InputBegan:Connect(function(Input)
         end
 
         local MAX_DROPDOWN_ITEMS = 8;
+        local ITEM_HEIGHT = IsMobile and 26 or 20;
 
-local ListOuter = Library:Create('Frame', {
+        local ListOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0);
             BorderColor3 = Color3.new(0, 0, 0);
             ZIndex = 20;
@@ -3476,24 +3497,24 @@ local ListOuter = Library:Create('Frame', {
             Parent = ScreenGui;
         });
 
-local function RecalculateListPosition()
-    ListOuter.Position = UDim2.fromOffset(DropdownOuter.AbsolutePosition.X, DropdownOuter.AbsolutePosition.Y + DropdownOuter.AbsoluteSize.Y + 1);
-end;
+        local function RecalculateListPosition()
+            ListOuter.Position = UDim2.fromOffset(DropdownOuter.AbsolutePosition.X, DropdownOuter.AbsolutePosition.Y + DropdownOuter.AbsoluteSize.Y + 1);
+        end;
 
-local function RecalculateListSize(YSize)
-    ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * 20 + 2))
-end;
+        local function RecalculateListSize(YSize)
+            ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * ITEM_HEIGHT + 2))
+        end;
 
-RecalculateListPosition();
-RecalculateListSize();
+        RecalculateListPosition();
+        RecalculateListSize();
 
-DropdownOuter:GetPropertyChangedSignal('AbsolutePosition'):Connect(RecalculateListPosition);
-DropdownOuter:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
-    RecalculateListPosition();
-    RecalculateListSize();
-end);
+        DropdownOuter:GetPropertyChangedSignal('AbsolutePosition'):Connect(RecalculateListPosition);
+        DropdownOuter:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+            RecalculateListPosition();
+            RecalculateListSize();
+        end);
 
-local ListInner = Library:Create('Frame', {
+        local ListInner = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
             BorderColor3 = Library.OutlineColor;
             BorderMode = Enum.BorderMode.Inset;
@@ -3502,7 +3523,7 @@ local ListInner = Library:Create('Frame', {
             Parent = ListOuter;
         });
 
-Library:AddToRegistry(ListInner, {
+        Library:AddToRegistry(ListInner, {
             BackgroundColor3 = 'BackgroundColor';
             BorderColor3 = 'OutlineColor';
         });
@@ -3587,7 +3608,7 @@ Library:AddToRegistry(ListInner, {
                     BackgroundColor3 = Library.MainColor;
                     BorderColor3 = Library.OutlineColor;
                     BorderMode = Enum.BorderMode.Middle;
-                    Size = UDim2.new(1, -1, 0, 20);
+                    Size = UDim2.new(1, -1, 0, ITEM_HEIGHT);
                     ZIndex = 23;
                     Active = true,
                     Parent = Scrolling;
@@ -3598,7 +3619,7 @@ Library:AddToRegistry(ListInner, {
                     BorderColor3 = 'OutlineColor';
                 });
 
-Library:Create('UICorner', {
+                Library:Create('UICorner', {
                     CornerRadius = UDim.new(0, 4);
                     Parent = Button;
                 });
@@ -3640,7 +3661,7 @@ Library:Create('UICorner', {
                 end;
 
                 ButtonLabel.InputBegan:Connect(function(Input)
-                    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    if Library:IsPress(Input) then
                         local Try = not Selected;
 
                         if Dropdown:GetActiveValues() == 1 and (not Try) and (not Info.AllowNull) then
@@ -3684,9 +3705,9 @@ Library:Create('UICorner', {
                 Buttons[Button] = Table;
             end;
 
-            Scrolling.CanvasSize = UDim2.fromOffset(0, (Count * 20) + 1);
+            Scrolling.CanvasSize = UDim2.fromOffset(0, (Count * ITEM_HEIGHT) + 1);
 
-            local Y = math.clamp(Count * 20, 0, MAX_DROPDOWN_ITEMS * 20) + 1;
+            local Y = math.clamp(Count * ITEM_HEIGHT, 0, MAX_DROPDOWN_ITEMS * ITEM_HEIGHT) + 1;
             RecalculateListSize(Y);
         end;
 
@@ -3698,24 +3719,24 @@ Library:Create('UICorner', {
             Dropdown:BuildDropdownList();
         end;
 
-function Dropdown:OpenDropdown()
-    ListOuter.Visible = true;
-    Library.OpenedFrames[ListOuter] = true;
-    
-    TweenService:Create(DropdownArrow, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        Rotation = 180
-    }):Play();
-end;
+        function Dropdown:OpenDropdown()
+            ListOuter.Visible = true;
+            Library.OpenedFrames[ListOuter] = true;
 
-function Dropdown:CloseDropdown()
-    TweenService:Create(DropdownArrow, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        Rotation = 0
-    }):Play();
-    
-    task.wait(0.2);
-    ListOuter.Visible = false;
-    Library.OpenedFrames[ListOuter] = nil;
-end;
+            TweenService:Create(DropdownArrow, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Rotation = 180
+            }):Play();
+        end;
+
+        function Dropdown:CloseDropdown()
+            TweenService:Create(DropdownArrow, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Rotation = 0
+            }):Play();
+
+            task.wait(0.2);
+            ListOuter.Visible = false;
+            Library.OpenedFrames[ListOuter] = nil;
+        end;
 
         function Dropdown:OnChanged(Func)
             Dropdown.Changed = Func;
@@ -3748,7 +3769,7 @@ end;
         end;
 
         DropdownOuter.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+            if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                 if ListOuter.Visible then
                     Dropdown:CloseDropdown();
                 else
@@ -3758,7 +3779,7 @@ end;
         end);
 
         InputService.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if Library:IsPress(Input) then
                 local AbsPos, AbsSize = ListOuter.AbsolutePosition, ListOuter.AbsoluteSize;
 
                 if Mouse.X < AbsPos.X or Mouse.X > AbsPos.X + AbsSize.X
@@ -3818,7 +3839,7 @@ end;
         local Depbox = {
             Dependencies = {};
         };
-        
+
         local Groupbox = self;
         local Container = Groupbox.Container;
 
@@ -4009,21 +4030,21 @@ do
     });
 
     local WatermarkGlow = Library:Create('ImageLabel', {
-    AnchorPoint = Vector2.new(0.5, 0.5);
-    BackgroundTransparency = 1;
-    Image = 'http://www.roblox.com/asset/?id=18245826428';
-    ImageColor3 = Library.GlowColorMatchAccent and Library.AccentColor or Library.GlowColor;
-    ImageTransparency = Library.GlowTransparency;
-    Position = UDim2.new(0.5, 0, 0.5, 0);
-    Size = UDim2.new(1, Library.GlowSize, 1, Library.GlowSize);
-    ScaleType = Enum.ScaleType.Slice;
-    SliceCenter = Rect.new(Vector2.new(21, 21), Vector2.new(79, 79));
-    Visible = Library.GlowEnabled;
-    ZIndex = 199;
-    Parent = WatermarkOuter;
-});
+        AnchorPoint = Vector2.new(0.5, 0.5);
+        BackgroundTransparency = 1;
+        Image = 'http://www.roblox.com/asset/?id=18245826428';
+        ImageColor3 = Library.GlowColorMatchAccent and Library.AccentColor or Library.GlowColor;
+        ImageTransparency = Library.GlowTransparency;
+        Position = UDim2.new(0.5, 0, 0.5, 0);
+        Size = UDim2.new(1, Library.GlowSize, 1, Library.GlowSize);
+        ScaleType = Enum.ScaleType.Slice;
+        SliceCenter = Rect.new(Vector2.new(21, 21), Vector2.new(79, 79));
+        Visible = Library.GlowEnabled;
+        ZIndex = 199;
+        Parent = WatermarkOuter;
+    });
 
-table.insert(Library.GlowInstances, WatermarkGlow);
+    table.insert(Library.GlowInstances, WatermarkGlow);
 
     local WatermarkInner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -4065,20 +4086,20 @@ table.insert(Library.GlowInstances, WatermarkGlow);
         end
     });
 
-local WatermarkLabel = Library:CreateLabel({
-    Position = UDim2.new(0, 5, 0, 0);
-    Size = UDim2.new(1, -4, 1, 0);
-    TextSize = 14;
-    TextXAlignment = Enum.TextXAlignment.Left;
-    ZIndex = 203;
-    RichText = true;
-    Parent = InnerFrame;
-});
+    local WatermarkLabel = Library:CreateLabel({
+        Position = UDim2.new(0, 5, 0, 0);
+        Size = UDim2.new(1, -4, 1, 0);
+        TextSize = 14;
+        TextXAlignment = Enum.TextXAlignment.Left;
+        ZIndex = 203;
+        RichText = true;
+        Parent = InnerFrame;
+    });
 
     Library.Watermark = WatermarkOuter;
     Library.WatermarkText = WatermarkLabel;
     Library:MakeDraggable(Library.Watermark);
-    Library.KeybindFilter = 'Always'; 
+    Library.KeybindFilter = 'Always';
 
 
 
@@ -4093,21 +4114,21 @@ local WatermarkLabel = Library:CreateLabel({
     });
 
     local KeybindGlow = Library:Create('ImageLabel', {
-    AnchorPoint = Vector2.new(0.5, 0.5);
-    BackgroundTransparency = 1;
-    Image = 'http://www.roblox.com/asset/?id=18245826428';
-    ImageColor3 = Library.GlowColorMatchAccent and Library.AccentColor or Library.GlowColor;
-    ImageTransparency = Library.GlowTransparency;
-    Position = UDim2.new(0.5, 0, 0.5, 0);
-    Size = UDim2.new(1, Library.GlowSize, 1, Library.GlowSize);
-    ScaleType = Enum.ScaleType.Slice;
-    SliceCenter = Rect.new(Vector2.new(21, 21), Vector2.new(79, 79));
-    Visible = Library.GlowEnabled;
-    ZIndex = 99;
-    Parent = KeybindOuter;
-});
+        AnchorPoint = Vector2.new(0.5, 0.5);
+        BackgroundTransparency = 1;
+        Image = 'http://www.roblox.com/asset/?id=18245826428';
+        ImageColor3 = Library.GlowColorMatchAccent and Library.AccentColor or Library.GlowColor;
+        ImageTransparency = Library.GlowTransparency;
+        Position = UDim2.new(0.5, 0, 0.5, 0);
+        Size = UDim2.new(1, Library.GlowSize, 1, Library.GlowSize);
+        ScaleType = Enum.ScaleType.Slice;
+        SliceCenter = Rect.new(Vector2.new(21, 21), Vector2.new(79, 79));
+        Visible = Library.GlowEnabled;
+        ZIndex = 99;
+        Parent = KeybindOuter;
+    });
 
-table.insert(Library.GlowInstances, KeybindGlow);
+    table.insert(Library.GlowInstances, KeybindGlow);
 
     local KeybindInner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -4135,56 +4156,56 @@ table.insert(Library.GlowInstances, KeybindGlow);
         BackgroundColor3 = 'AccentColor';
     }, true);
 
-local KeybindLabel = Library:CreateLabel({
-    Size = UDim2.new(1, 0, 0, 18);
-    Position = UDim2.fromOffset(0, 4),
-    TextXAlignment = Enum.TextXAlignment.Center,
-    TextSize = 15;
-    Text = 'Keybinds';
-    ZIndex = 104;
-    Parent = KeybindInner;
-});
+    local KeybindLabel = Library:CreateLabel({
+        Size = UDim2.new(1, 0, 0, 18);
+        Position = UDim2.fromOffset(0, 4),
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextSize = 15;
+        Text = 'Keybinds';
+        ZIndex = 104;
+        Parent = KeybindInner;
+    });
 
-Library:RemoveFromRegistry(KeybindLabel);
-Library:AddToRegistry(KeybindLabel, {
-    TextColor3 = 'AccentColor';
-});
+    Library:RemoveFromRegistry(KeybindLabel);
+    Library:AddToRegistry(KeybindLabel, {
+        TextColor3 = 'AccentColor';
+    });
 
--- Divider line under header
-local KeybindDivider = Library:Create('Frame', {
-    BackgroundColor3 = Library.OutlineColor;
-    BorderSizePixel = 0;
-    Position = UDim2.new(0, 6, 0, 24);
-    Size = UDim2.new(1, -12, 0, 1);
-    ZIndex = 104;
-    Parent = KeybindInner;
-});
+    -- Divider line under header
+    local KeybindDivider = Library:Create('Frame', {
+        BackgroundColor3 = Library.OutlineColor;
+        BorderSizePixel = 0;
+        Position = UDim2.new(0, 6, 0, 24);
+        Size = UDim2.new(1, -12, 0, 1);
+        ZIndex = 104;
+        Parent = KeybindInner;
+    });
 
-Library:AddToRegistry(KeybindDivider, {
-    BackgroundColor3 = 'OutlineColor';
-}, true);
+    Library:AddToRegistry(KeybindDivider, {
+        BackgroundColor3 = 'OutlineColor';
+    }, true);
 
-local KeybindContainer = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Size = UDim2.new(1, 0, 1, -28);
-    Position = UDim2.new(0, 0, 0, 28);
-    ZIndex = 1;
-    Parent = KeybindInner;
-});
+    local KeybindContainer = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        Size = UDim2.new(1, 0, 1, -28);
+        Position = UDim2.new(0, 0, 0, 28);
+        ZIndex = 1;
+        Parent = KeybindInner;
+    });
 
-Library:Create('UIListLayout', {
-    FillDirection = Enum.FillDirection.Vertical;
-    SortOrder = Enum.SortOrder.LayoutOrder;
-    Padding = UDim.new(0, 2);
-    Parent = KeybindContainer;
-});
+    Library:Create('UIListLayout', {
+        FillDirection = Enum.FillDirection.Vertical;
+        SortOrder = Enum.SortOrder.LayoutOrder;
+        Padding = UDim.new(0, 2);
+        Parent = KeybindContainer;
+    });
 
-Library:Create('UIPadding', {
-    PaddingLeft = UDim.new(0, 8),
-    PaddingRight = UDim.new(0, 8),
-    PaddingTop = UDim.new(0, 4),
-    Parent = KeybindContainer,
-})
+    Library:Create('UIPadding', {
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8),
+        PaddingTop = UDim.new(0, 4),
+        Parent = KeybindContainer,
+    })
 
     Library.KeybindFrame = KeybindOuter;
     Library.KeybindContainer = KeybindContainer;
@@ -4202,13 +4223,13 @@ function Library:SetWatermark(Text)
 
     -- Store raw text for later updates
     Library.WatermarkRawText = Text;
-    
+
     -- Split the text to color only the first part
     local pipePos = string.find(Text, '|')
     if pipePos then
         local firstPart = string.sub(Text, 1, pipePos - 1)
         local restPart = string.sub(Text, pipePos)
-        local accentHex = string.format("#%02X%02X%02X", 
+        local accentHex = string.format("#%02X%02X%02X",
             math.floor(Library.AccentColor.R * 255),
             math.floor(Library.AccentColor.G * 255),
             math.floor(Library.AccentColor.B * 255))
@@ -4350,6 +4371,17 @@ function Library:CreateWindow(...)
     if typeof(Config.Position) ~= 'UDim2' then Config.Position = UDim2.fromOffset(175, 50) end
     if typeof(Config.Size) ~= 'UDim2' then Config.Size = UDim2.fromOffset(550, 600) end
 
+    -- Mobile: fit the window to the screen and center it
+    if IsMobile then
+        local Camera = workspace.CurrentCamera;
+        local VP = Camera and Camera.ViewportSize or Vector2.new(800, 400);
+        Config.Size = UDim2.fromOffset(
+            math.min(Config.Size.X.Offset, VP.X * 0.9),
+            math.min(Config.Size.Y.Offset, VP.Y * 0.8)
+        );
+        Config.Center = true;
+    end;
+
     if Config.Center then
         Config.AnchorPoint = Vector2.new(0.5, 0.5)
         Config.Position = UDim2.fromScale(0.5, 0.5)
@@ -4392,86 +4424,87 @@ function Library:CreateWindow(...)
     table.insert(Library.GlowInstances, Glow);
 
     -- Resize areas
-local MinSize = Vector2.new(400, 300);
-local MaxSize = Vector2.new(1000, 800);
+    local MinSize = Vector2.new(IsMobile and 280 or 400, IsMobile and 200 or 300);
+    local MaxSize = Vector2.new(1000, 800);
+    local GripSize = IsMobile and 24 or 15;
 
--- Bottom-right corner resize
-local ResizeCorner = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -15, 1, -15);
-    Size = UDim2.new(0, 15, 0, 15);
-    ZIndex = 999;
-    Parent = Outer;
-});
+    -- Bottom-right corner resize
+    local ResizeCorner = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        Position = UDim2.new(1, -GripSize, 1, -GripSize);
+        Size = UDim2.new(0, GripSize, 0, GripSize);
+        ZIndex = 999;
+        Parent = Outer;
+    });
 
--- Bottom edge resize
-local ResizeBottom = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(0, 15, 1, -5);
-    Size = UDim2.new(1, -30, 0, 5);
-    ZIndex = 999;
-    Parent = Outer;
-});
+    -- Bottom edge resize
+    local ResizeBottom = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        Position = UDim2.new(0, GripSize, 1, -5);
+        Size = UDim2.new(1, -GripSize * 2, 0, 5);
+        ZIndex = 999;
+        Parent = Outer;
+    });
 
--- Right edge resize
-local ResizeRight = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(1, -5, 0, 15);
-    Size = UDim2.new(0, 5, 1, -30);
-    ZIndex = 999;
-    Parent = Outer;
-});
+    -- Right edge resize
+    local ResizeRight = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        Position = UDim2.new(1, -5, 0, GripSize);
+        Size = UDim2.new(0, 5, 1, -GripSize * 2);
+        ZIndex = 999;
+        Parent = Outer;
+    });
 
-ResizeCorner.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local StartSize = Outer.AbsoluteSize;
-        local StartPos = Vector2.new(Mouse.X, Mouse.Y);
+    ResizeCorner.InputBegan:Connect(function(Input)
+        if Library:IsPress(Input) then
+            local StartSize = Outer.AbsoluteSize;
+            local StartPos = Vector2.new(Mouse.X, Mouse.Y);
 
-        while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-            local Delta = Vector2.new(Mouse.X - StartPos.X, Mouse.Y - StartPos.Y);
-            local NewSize = Vector2.new(
-                math.clamp(StartSize.X + Delta.X, MinSize.X, MaxSize.X),
-                math.clamp(StartSize.Y + Delta.Y, MinSize.Y, MaxSize.Y)
-            );
+            while Library:IsPointerDown() do
+                local Delta = Vector2.new(Mouse.X - StartPos.X, Mouse.Y - StartPos.Y);
+                local NewSize = Vector2.new(
+                    math.clamp(StartSize.X + Delta.X, MinSize.X, MaxSize.X),
+                    math.clamp(StartSize.Y + Delta.Y, MinSize.Y, MaxSize.Y)
+                );
 
-            Outer.Size = UDim2.fromOffset(NewSize.X, NewSize.Y);
+                Outer.Size = UDim2.fromOffset(NewSize.X, NewSize.Y);
 
-            RenderStepped:Wait();
+                RenderStepped:Wait();
+            end;
         end;
-    end;
-end);
+    end);
 
-ResizeBottom.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local StartSize = Outer.AbsoluteSize;
-        local StartPos = Mouse.Y;
+    ResizeBottom.InputBegan:Connect(function(Input)
+        if Library:IsPress(Input) then
+            local StartSize = Outer.AbsoluteSize;
+            local StartPos = Mouse.Y;
 
-        while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-            local Delta = Mouse.Y - StartPos;
-            local NewHeight = math.clamp(StartSize.Y + Delta, MinSize.Y, MaxSize.Y);
+            while Library:IsPointerDown() do
+                local Delta = Mouse.Y - StartPos;
+                local NewHeight = math.clamp(StartSize.Y + Delta, MinSize.Y, MaxSize.Y);
 
-            Outer.Size = UDim2.fromOffset(Outer.AbsoluteSize.X, NewHeight);
+                Outer.Size = UDim2.fromOffset(Outer.AbsoluteSize.X, NewHeight);
 
-            RenderStepped:Wait();
+                RenderStepped:Wait();
+            end;
         end;
-    end;
-end);
+    end);
 
-ResizeRight.InputBegan:Connect(function(Input)
-    if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local StartSize = Outer.AbsoluteSize;
-        local StartPos = Mouse.X;
+    ResizeRight.InputBegan:Connect(function(Input)
+        if Library:IsPress(Input) then
+            local StartSize = Outer.AbsoluteSize;
+            local StartPos = Mouse.X;
 
-        while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-            local Delta = Mouse.X - StartPos;
-            local NewWidth = math.clamp(StartSize.X + Delta, MinSize.X, MaxSize.X);
+            while Library:IsPointerDown() do
+                local Delta = Mouse.X - StartPos;
+                local NewWidth = math.clamp(StartSize.X + Delta, MinSize.X, MaxSize.X);
 
-            Outer.Size = UDim2.fromOffset(NewWidth, Outer.AbsoluteSize.Y);
+                Outer.Size = UDim2.fromOffset(NewWidth, Outer.AbsoluteSize.Y);
 
-            RenderStepped:Wait();
+                RenderStepped:Wait();
+            end;
         end;
-    end;
-end);
+    end);
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -4488,93 +4521,94 @@ end);
         BorderColor3 = 'AccentColor';
     });
 
-local WindowLabel = Library:CreateLabel({
-    Position = UDim2.new(0, 0, 0, 0);
-    Size = UDim2.new(1, 0, 0, 25);
-    Text = '';
-    TextXAlignment = Enum.TextXAlignment.Center;
-    ZIndex = 1;
-    Parent = Inner;
-});
+    local WindowLabel = Library:CreateLabel({
+        Position = UDim2.new(0, 0, 0, 0);
+        Size = UDim2.new(1, 0, 0, 25);
+        Text = '';
+        TextXAlignment = Enum.TextXAlignment.Center;
+        ZIndex = 1;
+        Parent = Inner;
+    });
 
-Library:AddToRegistry(WindowLabel, {
-    TextColor3 = 'AccentColor';
-});
+    Library:AddToRegistry(WindowLabel, {
+        TextColor3 = 'AccentColor';
+    });
 
-local GameNameLabel = Library:CreateLabel({
-    Position = UDim2.new(1, -210, 0, 0);
-    Size = UDim2.new(0, 200, 0, 25);
-    Text = "discord.gg/ltkhub";
-    TextXAlignment = Enum.TextXAlignment.Right;
-    TextSize = 16;
-    ZIndex = 1;
-    Parent = Inner;
-});
+    local GameNameLabel = Library:CreateLabel({
+        Position = UDim2.new(1, -210, 0, 0);
+        Size = UDim2.new(0, 200, 0, 25);
+        Text = "discord.gg/ltkhub";
+        TextXAlignment = Enum.TextXAlignment.Right;
+        TextSize = 16;
+        ZIndex = 1;
+        Visible = not IsMobile; -- hidden on small screens so it doesn't overlap the title
+        Parent = Inner;
+    });
 
---Library:RemoveFromRegistry(GameNameLabel);
-GameNameLabel.TextColor3 = Color3.new(0, 255, 0);
---Library:AddToRegistry(GameNameLabel, { TextColor3 = 'RiskColor' });
+    --Library:RemoveFromRegistry(GameNameLabel);
+    GameNameLabel.TextColor3 = Color3.new(0, 255, 0);
+    --Library:AddToRegistry(GameNameLabel, { TextColor3 = 'RiskColor' });
 
-local AnimatedTitle = {
-    Enabled = true,
-    Speed = 0.08,
-    FullText = Config.Title or '',
-    CurrentIndex = 0,
-    Direction = 1,
-    PauseTime = 0,
-    LastUpdate = 0,
-}
+    local AnimatedTitle = {
+        Enabled = true,
+        Speed = 0.08,
+        FullText = Config.Title or '',
+        CurrentIndex = 0,
+        Direction = 1,
+        PauseTime = 0,
+        LastUpdate = 0,
+    }
 
-function AnimatedTitle:Start()
-    if not self.Enabled then
-        WindowLabel.Text = self.FullText
-        return
+    function AnimatedTitle:Start()
+        if not self.Enabled then
+            WindowLabel.Text = self.FullText
+            return
+        end
+
+        task.spawn(function()
+            while self.Enabled and WindowLabel.Parent do
+                local Now = tick()
+
+                -- Handle pausing
+                if self.PauseTime > 0 then
+                    if Now - self.LastUpdate >= self.PauseTime then
+                        self.PauseTime = 0
+                        self.LastUpdate = Now
+                    end
+                    task.wait(0.1)
+                else
+                    -- Handle typing/deleting
+                    if Now - self.LastUpdate >= self.Speed then
+                        if self.Direction == 1 then
+                            -- Typing
+                            self.CurrentIndex = self.CurrentIndex + 1
+                            if self.CurrentIndex >= #self.FullText then
+                                self.CurrentIndex = #self.FullText
+                                self.PauseTime = 2 -- Pause for 2 seconds at full text
+                                self.Direction = -1
+                            end
+                        else
+                            -- Deleting
+                            self.CurrentIndex = self.CurrentIndex - 1
+                            if self.CurrentIndex <= 0 then
+                                self.CurrentIndex = 0
+                                self.PauseTime = 1 -- Pause for 1 second when empty
+                                self.Direction = 1
+                            end
+                        end
+
+                        WindowLabel.Text = string.sub(self.FullText, 1, self.CurrentIndex)
+                        self.LastUpdate = Now
+                    end
+
+                    task.wait()
+                end
+            end
+        end)
     end
 
-    task.spawn(function()
-        while self.Enabled and WindowLabel.Parent do
-            local Now = tick()
-            
-            -- Handle pausing
-            if self.PauseTime > 0 then
-                if Now - self.LastUpdate >= self.PauseTime then
-                    self.PauseTime = 0
-                    self.LastUpdate = Now
-                end
-                task.wait(0.1)
-            else
-                -- Handle typing/deleting
-                if Now - self.LastUpdate >= self.Speed then
-                    if self.Direction == 1 then
-                        -- Typing
-                        self.CurrentIndex = self.CurrentIndex + 1
-                        if self.CurrentIndex >= #self.FullText then
-                            self.CurrentIndex = #self.FullText
-                            self.PauseTime = 2 -- Pause for 2 seconds at full text
-                            self.Direction = -1
-                        end
-                    else
-                        -- Deleting
-                        self.CurrentIndex = self.CurrentIndex - 1
-                        if self.CurrentIndex <= 0 then
-                            self.CurrentIndex = 0
-                            self.PauseTime = 1 -- Pause for 1 second when empty
-                            self.Direction = 1
-                        end
-                    end
-                    
-                    WindowLabel.Text = string.sub(self.FullText, 1, self.CurrentIndex)
-                    self.LastUpdate = Now
-                end
-                
-                task.wait()
-            end
-        end
-    end)
-end
-
-Window.AnimatedTitle = AnimatedTitle
-AnimatedTitle:Start()
+    Window.AnimatedTitle = AnimatedTitle
+    AnimatedTitle:Start()
 
     local MainSectionOuter = Library:Create('Frame', {
         BackgroundColor3 = Library.BackgroundColor;
@@ -4604,13 +4638,13 @@ AnimatedTitle:Start()
         BackgroundColor3 = 'BackgroundColor';
     });
 
-local TabArea = Library:Create('Frame', {
-    BackgroundTransparency = 1;
-    Position = UDim2.new(0, 8, 0, 4);
-    Size = UDim2.new(1, -16, 0, 28);
-    ZIndex = 1;
-    Parent = MainSectionInner;
-});
+    local TabArea = Library:Create('Frame', {
+        BackgroundTransparency = 1;
+        Position = UDim2.new(0, 8, 0, 4);
+        Size = UDim2.new(1, -16, 0, 28);
+        ZIndex = 1;
+        Parent = MainSectionInner;
+    });
 
     local TabListLayout = Library:Create('UIListLayout', {
         Padding = UDim.new(0, Config.TabPadding);
@@ -4619,7 +4653,7 @@ local TabArea = Library:Create('Frame', {
         Parent = TabArea;
     });
 
-local TabContainer = Library:Create('Frame', {
+    local TabContainer = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
         BorderColor3 = Library.OutlineColor;
         Position = UDim2.new(0, 8, 0, 37);
@@ -4627,22 +4661,22 @@ local TabContainer = Library:Create('Frame', {
         ZIndex = 2;
         Parent = MainSectionInner;
     });
-    
+
 
     Library:AddToRegistry(TabContainer, {
         BackgroundColor3 = 'MainColor';
         BorderColor3 = 'OutlineColor';
     });
 
-function Window:SetWindowTitle(Title)
-    Window.AnimatedTitle.FullText = Title
-    Window.AnimatedTitle.CurrentIndex = 0
-    Window.AnimatedTitle.Direction = 1
-    
-    if not Window.AnimatedTitle.Enabled then
-        WindowLabel.Text = Title
-    end
-end;
+    function Window:SetWindowTitle(Title)
+        Window.AnimatedTitle.FullText = Title
+        Window.AnimatedTitle.CurrentIndex = 0
+        Window.AnimatedTitle.Direction = 1
+
+        if not Window.AnimatedTitle.Enabled then
+            WindowLabel.Text = Title
+        end
+    end;
 
     function Window:AddTab(Name)
         local Tab = {
@@ -4652,7 +4686,7 @@ end;
 
         local TabButtonWidth = Library:GetTextBounds(Name, Library.Font, 16);
 
-local TabButton = Library:Create('Frame', {
+        local TabButton = Library:Create('Frame', {
             BackgroundColor3 = Library.BackgroundColor;
             BorderColor3 = Library.OutlineColor;
             Size = UDim2.new(0, TabButtonWidth + 16 + 4, 1, 0);
@@ -4673,19 +4707,19 @@ local TabButton = Library:Create('Frame', {
             Parent = TabButton;
         });
 
-local TabIndicator = Library:Create('Frame', {
-    BackgroundColor3 = Library.AccentColor;
-    BorderSizePixel = 0;
-    Position = UDim2.new(0, 0, 0, 0);
-    Size = UDim2.new(1, 0, 0, 2);
-    BackgroundTransparency = 1;
-    ZIndex = 10;
-    Parent = TabButton;
-});
+        local TabIndicator = Library:Create('Frame', {
+            BackgroundColor3 = Library.AccentColor;
+            BorderSizePixel = 0;
+            Position = UDim2.new(0, 0, 0, 0);
+            Size = UDim2.new(1, 0, 0, 2);
+            BackgroundTransparency = 1;
+            ZIndex = 10;
+            Parent = TabButton;
+        });
 
-Library:AddToRegistry(TabIndicator, {
-    BackgroundColor3 = 'AccentColor';
-});
+        Library:AddToRegistry(TabIndicator, {
+            BackgroundColor3 = 'AccentColor';
+        });
 
         local Blocker = Library:Create('Frame', {
             BackgroundColor3 = Library.MainColor;
@@ -4711,7 +4745,7 @@ Library:AddToRegistry(TabIndicator, {
             Parent = TabContainer;
         });
 
-local LeftSide = Library:Create('ScrollingFrame', {
+        local LeftSide = Library:Create('ScrollingFrame', {
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
             Position = UDim2.new(0, 8 - 1, 0, 8 - 1);
@@ -4759,33 +4793,33 @@ local LeftSide = Library:Create('ScrollingFrame', {
             end);
         end;
 
-function Tab:ShowTab()
-    for _, Tab in next, Window.Tabs do
-        Tab:HideTab();
-    end;
+        function Tab:ShowTab()
+            for _, Tab in next, Window.Tabs do
+                Tab:HideTab();
+            end;
 
-    Blocker.BackgroundTransparency = 0;
-    TabButton.BackgroundColor3 = Library.MainColor;
-    Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'MainColor';
-    TabFrame.Visible = true;
-    
-    -- Animate indicator in
-    TweenService:Create(TabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        BackgroundTransparency = 0
-    }):Play();
-end;
+            Blocker.BackgroundTransparency = 0;
+            TabButton.BackgroundColor3 = Library.MainColor;
+            Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'MainColor';
+            TabFrame.Visible = true;
 
-function Tab:HideTab()
-    Blocker.BackgroundTransparency = 1;
-    TabButton.BackgroundColor3 = Library.BackgroundColor;
-    Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'BackgroundColor';
-    TabFrame.Visible = false;
-    
-    -- Animate indicator out
-    TweenService:Create(TabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        BackgroundTransparency = 1
-    }):Play();
-end;
+            -- Animate indicator in
+            TweenService:Create(TabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                BackgroundTransparency = 0
+            }):Play();
+        end;
+
+        function Tab:HideTab()
+            Blocker.BackgroundTransparency = 1;
+            TabButton.BackgroundColor3 = Library.BackgroundColor;
+            Library.RegistryMap[TabButton].Properties.BackgroundColor3 = 'BackgroundColor';
+            TabFrame.Visible = false;
+
+            -- Animate indicator out
+            TweenService:Create(TabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                BackgroundTransparency = 1
+            }):Play();
+        end;
 
         function Tab:SetLayoutOrder(Position)
             TabButton.LayoutOrder = Position;
@@ -4810,14 +4844,9 @@ end;
             });
 
             Library:Create('UICorner', {
-            CornerRadius = UDim.new(0, 4);
-            Parent = BoxOuter;
-        });
-
-            Library:Create('UICorner', {
-            CornerRadius = UDim.new(0, 4);
-            Parent = BoxOuter;
-        });
+                CornerRadius = UDim.new(0, 4);
+                Parent = BoxOuter;
+            });
 
             local BoxInner = Library:Create('Frame', {
                 BackgroundColor3 = Library.BackgroundColor;
@@ -4833,15 +4862,15 @@ end;
                 BackgroundColor3 = 'BackgroundColor';
             });
 
-local GroupboxLabel = Library:CreateLabel({
-    Size = UDim2.new(1, 0, 0, 18);
-    Position = UDim2.new(0, 0, 0, 2);
-    TextSize = 14;
-    Text = Info.Name;
-    TextXAlignment = Enum.TextXAlignment.Center;
-    ZIndex = 5;
-    Parent = BoxInner;
-});
+            local GroupboxLabel = Library:CreateLabel({
+                Size = UDim2.new(1, 0, 0, 18);
+                Position = UDim2.new(0, 0, 0, 2);
+                TextSize = 14;
+                Text = Info.Name;
+                TextXAlignment = Enum.TextXAlignment.Center;
+                ZIndex = 5;
+                Parent = BoxInner;
+            });
 
             local Container = Library:Create('Frame', {
                 BackgroundTransparency = 1;
@@ -4921,49 +4950,49 @@ local GroupboxLabel = Library:CreateLabel({
                 BackgroundColor3 = 'BackgroundColor';
             });
 
-local Highlight = Library:Create('Frame', {
-    BackgroundColor3 = Library.AccentColor;
-    BorderSizePixel = 0;
-    Size = UDim2.new(1, 0, 0, 2);
-    ZIndex = 10;
-    BackgroundTransparency = 1;
-    Parent = BoxInner;
-});
+            local Highlight = Library:Create('Frame', {
+                BackgroundColor3 = Library.AccentColor;
+                BorderSizePixel = 0;
+                Size = UDim2.new(1, 0, 0, 2);
+                ZIndex = 10;
+                BackgroundTransparency = 1;
+                Parent = BoxInner;
+            });
 
-Library:AddToRegistry(Highlight, {
-    BackgroundColor3 = 'AccentColor';
-});
+            Library:AddToRegistry(Highlight, {
+                BackgroundColor3 = 'AccentColor';
+            });
 
-local TabboxButtons = Library:Create('Frame', {
-            BackgroundTransparency = 1;
-            Position = UDim2.new(0, 1, 0, 1);
-            Size = UDim2.new(1, -2, 0, 18);
-            ZIndex = 5;
-            Parent = BoxInner;
-        });
+            local TabboxButtons = Library:Create('Frame', {
+                BackgroundTransparency = 1;
+                Position = UDim2.new(0, 1, 0, 1);
+                Size = UDim2.new(1, -2, 0, 18);
+                ZIndex = 5;
+                Parent = BoxInner;
+            });
 
-Library:Create('UIListLayout', {
-            Padding = UDim.new(0, 2);
-            FillDirection = Enum.FillDirection.Horizontal;
-            HorizontalAlignment = Enum.HorizontalAlignment.Center;
-            SortOrder = Enum.SortOrder.LayoutOrder;
-            Parent = TabboxButtons;
-        });
+            Library:Create('UIListLayout', {
+                Padding = UDim.new(0, 2);
+                FillDirection = Enum.FillDirection.Horizontal;
+                HorizontalAlignment = Enum.HorizontalAlignment.Center;
+                SortOrder = Enum.SortOrder.LayoutOrder;
+                Parent = TabboxButtons;
+            });
 
             function Tabbox:AddTab(Name)
                 local Tab = {};
 
-local Button = Library:Create('Frame', {
-    BackgroundColor3 = Library.MainColor;
-    BorderColor3 = Library.OutlineColor;
-    Size = UDim2.new(0.5, 0, 1, 0);
-    ZIndex = 6;
-    Parent = TabboxButtons;
-});
+                local Button = Library:Create('Frame', {
+                    BackgroundColor3 = Library.MainColor;
+                    BorderColor3 = Library.OutlineColor;
+                    Size = UDim2.new(0.5, 0, 1, 0);
+                    ZIndex = 6;
+                    Parent = TabboxButtons;
+                });
 
-Library:AddToRegistry(Button, {
-    BorderColor3 = 'OutlineColor';
-});
+                Library:AddToRegistry(Button, {
+                    BorderColor3 = 'OutlineColor';
+                });
 
                 Library:AddToRegistry(Button, {
                     BackgroundColor3 = 'MainColor';
@@ -4978,19 +5007,19 @@ Library:AddToRegistry(Button, {
                     Parent = Button;
                 });
 
-local TabboxIndicator = Library:Create('Frame', {
-    BackgroundColor3 = Library.AccentColor;
-    BorderSizePixel = 0;
-    Position = UDim2.new(0, 0, 0, 0);
-    Size = UDim2.new(1, 0, 0, 2);
-    BackgroundTransparency = 1;
-    ZIndex = 10;
-    Parent = Button;
-});
+                local TabboxIndicator = Library:Create('Frame', {
+                    BackgroundColor3 = Library.AccentColor;
+                    BorderSizePixel = 0;
+                    Position = UDim2.new(0, 0, 0, 0);
+                    Size = UDim2.new(1, 0, 0, 2);
+                    BackgroundTransparency = 1;
+                    ZIndex = 10;
+                    Parent = Button;
+                });
 
-Library:AddToRegistry(TabboxIndicator, {
-    BackgroundColor3 = 'AccentColor';
-});
+                Library:AddToRegistry(TabboxIndicator, {
+                    BackgroundColor3 = 'AccentColor';
+                });
 
                 local Block = Library:Create('Frame', {
                     BackgroundColor3 = Library.BackgroundColor;
@@ -5021,37 +5050,37 @@ Library:AddToRegistry(TabboxIndicator, {
                     Parent = Container;
                 });
 
-function Tab:Show()
-    for _, Tab in next, Tabbox.Tabs do
-        Tab:Hide();
-    end;
+                function Tab:Show()
+                    for _, Tab in next, Tabbox.Tabs do
+                        Tab:Hide();
+                    end;
 
-    Container.Visible = true;
-    Block.Visible = true;
+                    Container.Visible = true;
+                    Block.Visible = true;
 
-    Button.BackgroundColor3 = Library.BackgroundColor;
-    Library.RegistryMap[Button].Properties.BackgroundColor3 = 'BackgroundColor';
+                    Button.BackgroundColor3 = Library.BackgroundColor;
+                    Library.RegistryMap[Button].Properties.BackgroundColor3 = 'BackgroundColor';
 
-    -- Animate indicator in
-    TweenService:Create(TabboxIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        BackgroundTransparency = 0
-    }):Play();
+                    -- Animate indicator in
+                    TweenService:Create(TabboxIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                        BackgroundTransparency = 0
+                    }):Play();
 
-    Tab:Resize();
-end;
+                    Tab:Resize();
+                end;
 
-function Tab:Hide()
-    Container.Visible = false;
-    Block.Visible = false;
+                function Tab:Hide()
+                    Container.Visible = false;
+                    Block.Visible = false;
 
-    Button.BackgroundColor3 = Library.MainColor;
-    Library.RegistryMap[Button].Properties.BackgroundColor3 = 'MainColor';
+                    Button.BackgroundColor3 = Library.MainColor;
+                    Library.RegistryMap[Button].Properties.BackgroundColor3 = 'MainColor';
 
-    -- Animate indicator out
-    TweenService:Create(TabboxIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        BackgroundTransparency = 1
-    }):Play();
-end;
+                    -- Animate indicator out
+                    TweenService:Create(TabboxIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                        BackgroundTransparency = 1
+                    }):Play();
+                end;
 
                 function Tab:Resize()
                     local TabCount = 0;
@@ -5082,7 +5111,7 @@ end;
                 end;
 
                 Button.InputBegan:Connect(function(Input)
-                    if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+                    if Library:IsPress(Input) and not Library:MouseIsOverOpenedFrame() then
                         Tab:Show();
                         Tab:Resize();
                     end;
@@ -5118,7 +5147,7 @@ end;
         end;
 
         TabButton.InputBegan:Connect(function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if Library:IsPress(Input) then
                 Tab:ShowTab();
             end;
         end);
@@ -5141,7 +5170,7 @@ end;
         Parent = ScreenGui;
     });
 
-local TransparencyCache = {};
+    local TransparencyCache = {};
     local Toggled = false;
     local Fading = false;
 
@@ -5168,44 +5197,47 @@ local TransparencyCache = {};
             -- A bit scuffed, but if we're going from not toggled -> toggled we want to show the frame immediately so that the fade is visible.
             Outer.Visible = true;
 
-            task.spawn(function()
-                -- TODO: add cursor fade?
-                local State = InputService.MouseIconEnabled;
+            -- Custom drawing cursor is desktop-only (touch has no cursor)
+            if (not IsMobile) and Drawing then
+                task.spawn(function()
+                    -- TODO: add cursor fade?
+                    local State = InputService.MouseIconEnabled;
 
-                local Cursor = Drawing.new('Triangle');
-                Cursor.Thickness = 1;
-                Cursor.Filled = true;
-                Cursor.Visible = true;
+                    local Cursor = Drawing.new('Triangle');
+                    Cursor.Thickness = 1;
+                    Cursor.Filled = true;
+                    Cursor.Visible = true;
 
-                local CursorOutline = Drawing.new('Triangle');
-                CursorOutline.Thickness = 1;
-                CursorOutline.Filled = false;
-                CursorOutline.Color = Color3.new(0, 0, 0);
-                CursorOutline.Visible = true;
+                    local CursorOutline = Drawing.new('Triangle');
+                    CursorOutline.Thickness = 1;
+                    CursorOutline.Filled = false;
+                    CursorOutline.Color = Color3.new(0, 0, 0);
+                    CursorOutline.Visible = true;
 
-                while Toggled and ScreenGui.Parent do
-                    InputService.MouseIconEnabled = false;
+                    while Toggled and ScreenGui.Parent do
+                        InputService.MouseIconEnabled = false;
 
-                    local mPos = InputService:GetMouseLocation();
+                        local mPos = InputService:GetMouseLocation();
 
-                    Cursor.Color = Library.AccentColor;
+                        Cursor.Color = Library.AccentColor;
 
-                    Cursor.PointA = Vector2.new(mPos.X, mPos.Y);
-                    Cursor.PointB = Vector2.new(mPos.X + 16, mPos.Y + 6);
-                    Cursor.PointC = Vector2.new(mPos.X + 6, mPos.Y + 16);
+                        Cursor.PointA = Vector2.new(mPos.X, mPos.Y);
+                        Cursor.PointB = Vector2.new(mPos.X + 16, mPos.Y + 6);
+                        Cursor.PointC = Vector2.new(mPos.X + 6, mPos.Y + 16);
 
-                    CursorOutline.PointA = Cursor.PointA;
-                    CursorOutline.PointB = Cursor.PointB;
-                    CursorOutline.PointC = Cursor.PointC;
+                        CursorOutline.PointA = Cursor.PointA;
+                        CursorOutline.PointB = Cursor.PointB;
+                        CursorOutline.PointC = Cursor.PointC;
 
-                    RenderStepped:Wait();
-                end;
+                        RenderStepped:Wait();
+                    end;
 
-                InputService.MouseIconEnabled = State;
+                    InputService.MouseIconEnabled = State;
 
-                Cursor:Remove();
-                CursorOutline:Remove();
-            end);
+                    Cursor:Remove();
+                    CursorOutline:Remove();
+                end);
+            end;
         end;
 
         for _, Desc in next, Outer:GetDescendants() do
@@ -5258,6 +5290,40 @@ local TransparencyCache = {};
             task.spawn(Library.Toggle)
         end
     end))
+
+    -- Mobile: on-screen button to open/close the menu (there is no keyboard)
+    if IsMobile then
+        local ToggleButton = Library:Create('TextButton', {
+            BackgroundColor3 = Library.MainColor;
+            BorderColor3 = Library.AccentColor;
+            Size = UDim2.fromOffset(44, 44);
+            Position = UDim2.new(0, 10, 0.4, 0);
+            Text = 'UI';
+            Font = Library.Font;
+            TextColor3 = Library.AccentColor;
+            TextSize = 16;
+            AutoButtonColor = false;
+            ZIndex = 500;
+            Parent = ScreenGui;
+        });
+
+        Library:Create('UICorner', {
+            CornerRadius = UDim.new(1, 0);
+            Parent = ToggleButton;
+        });
+
+        Library:AddToRegistry(ToggleButton, {
+            BackgroundColor3 = 'MainColor';
+            BorderColor3 = 'AccentColor';
+            TextColor3 = 'AccentColor';
+        });
+
+        ToggleButton.MouseButton1Click:Connect(function()
+            task.spawn(Library.Toggle);
+        end);
+
+        Library.MobileToggleButton = ToggleButton;
+    end;
 
     if Config.AutoShow then task.spawn(Library.Toggle) end
 
