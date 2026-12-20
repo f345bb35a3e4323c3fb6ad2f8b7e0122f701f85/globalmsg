@@ -4556,7 +4556,7 @@ function Library:CreateWindow(...)
 
     local AnimatedTitle = {
         Enabled = true,
-        Speed = 0.05,
+        Speed = 0.15,
         FullText = Config.Title or '',
         CurrentIndex = 0,
         Direction = 1,
